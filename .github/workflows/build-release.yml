@@ -1,0 +1,167 @@
+name: Build Release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  VERSION_NAME: "1.0.0"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Ensure Android SDK packages
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "sdk.dir=${SDK_ROOT}" > local.properties
+          export ANDROID_HOME="${SDK_ROOT}"
+          export ANDROID_SDK_ROOT="${SDK_ROOT}"
+          SDKMANAGER=""
+          if command -v sdkmanager >/dev/null 2>&1; then
+            SDKMANAGER="$(command -v sdkmanager)"
+          elif [ -x "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          else
+            SDKMANAGER="$(find "${SDK_ROOT}" -name sdkmanager -type f | head -n 1)"
+          fi
+          echo "Using sdkmanager: ${SDKMANAGER}"
+          yes | "${SDKMANAGER}" --licenses >/dev/null || true
+          "${SDKMANAGER}" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Prepare signing keystore
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/signing"
+          if [ -n "${PING_ESTAVEL_KEYSTORE_BASE64:-}" ]; then
+            echo "${PING_ESTAVEL_KEYSTORE_BASE64}" | base64 -d > "${RUNNER_TEMP}/signing/release.keystore"
+            echo "PING_ESTAVEL_STORE_FILE=${RUNNER_TEMP}/signing/release.keystore" >> "${GITHUB_ENV}"
+            echo "PING_ESTAVEL_KEYSTORE_PASSWORD=${PING_ESTAVEL_KEYSTORE_PASSWORD}" >> "${GITHUB_ENV}"
+            echo "PING_ESTAVEL_KEY_ALIAS=${PING_ESTAVEL_KEY_ALIAS}" >> "${GITHUB_ENV}"
+            echo "PING_ESTAVEL_KEY_PASSWORD=${PING_ESTAVEL_KEY_PASSWORD}" >> "${GITHUB_ENV}"
+          else
+            echo "Release secrets not set; generating ephemeral PKCS12 keystore."
+            KEYSTORE="${RUNNER_TEMP}/signing/ephemeral.p12"
+            STOREPASS="$(openssl rand -hex 16)"
+            KEYPASS="${STOREPASS}"
+            ALIAS="pingestavel"
+            keytool -genkeypair \
+              -keystore "${KEYSTORE}" \
+              -storetype PKCS12 \
+              -alias "${ALIAS}" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 3650 \
+              -storepass "${STOREPASS}" \
+              -keypass "${KEYPASS}" \
+              -dname "CN=Ping Estavel CI, OU=CI, O=elt7, L=Unknown, ST=Unknown, C=BR"
+            echo "PING_ESTAVEL_STORE_FILE=${KEYSTORE}" >> "${GITHUB_ENV}"
+            echo "PING_ESTAVEL_KEYSTORE_PASSWORD=${STOREPASS}" >> "${GITHUB_ENV}"
+            echo "PING_ESTAVEL_KEY_ALIAS=${ALIAS}" >> "${GITHUB_ENV}"
+            echo "PING_ESTAVEL_KEY_PASSWORD=${KEYPASS}" >> "${GITHUB_ENV}"
+          fi
+        env:
+          PING_ESTAVEL_KEYSTORE_BASE64: ${{ secrets.PING_ESTAVEL_KEYSTORE_BASE64 }}
+          PING_ESTAVEL_KEYSTORE_PASSWORD: ${{ secrets.PING_ESTAVEL_KEYSTORE_PASSWORD }}
+          PING_ESTAVEL_KEY_ALIAS: ${{ secrets.PING_ESTAVEL_KEY_ALIAS }}
+          PING_ESTAVEL_KEY_PASSWORD: ${{ secrets.PING_ESTAVEL_KEY_PASSWORD }}
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x gradlew
+
+      - name: Unit tests
+        run: |
+          set -euo pipefail
+          retry() {
+            local attempt=1
+            local max=5
+            local delay=15
+            until "$@"; do
+              local status=$?
+              if [ "${attempt}" -ge "${max}" ]; then
+                echo "Command failed after ${max} attempts: $*"
+                return "${status}"
+              fi
+              echo "Gradle command failed (attempt ${attempt}/${max}); retrying in ${delay}s for transient Maven Central 429/network errors..."
+              sleep "${delay}"
+              attempt=$((attempt + 1))
+              delay=$((delay * 2))
+            done
+          }
+          retry ./gradlew testDebugUnitTest --stacktrace --no-daemon
+
+      - name: Assemble debug and signed release
+        run: |
+          set -euo pipefail
+          retry() {
+            local attempt=1
+            local max=5
+            local delay=15
+            until "$@"; do
+              local status=$?
+              if [ "${attempt}" -ge "${max}" ]; then
+                echo "Command failed after ${max} attempts: $*"
+                return "${status}"
+              fi
+              echo "Gradle command failed (attempt ${attempt}/${max}); retrying in ${delay}s for transient Maven Central 429/network errors..."
+              sleep "${delay}"
+              attempt=$((attempt + 1))
+              delay=$((delay * 2))
+            done
+          }
+          retry ./gradlew assembleDebug assembleRelease --stacktrace --no-daemon
+
+      - name: Verify release APK with apksigner
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER="${SDK_ROOT}/build-tools/34.0.0/apksigner"
+          RELEASE_APK="$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)"
+          test -n "${RELEASE_APK}"
+          "${APKSIGNER}" verify --verbose --print-certs "${RELEASE_APK}"
+          cp "${RELEASE_APK}" "ping-estavel-v${VERSION_NAME}.apk"
+          ls -lh ping-estavel-v${VERSION_NAME}.apk app/build/outputs/apk/debug/*.apk
+
+      - name: Upload APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ping-estavel-apks
+          path: |
+            ping-estavel-v${{ env.VERSION_NAME }}.apk
+            app/build/outputs/apk/debug/*.apk
+            app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="v${VERSION_NAME}"
+          if git ls-remote --tags origin "refs/tags/${TAG}" | grep -q "${TAG}"; then
+            echo "Tag ${TAG} already exists; skipping release."
+            exit 0
+          fi
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "Release ${TAG} already exists; skipping."
+            exit 0
+          fi
+          gh release create "${TAG}" "ping-estavel-v${VERSION_NAME}.apk" \
+            --title "Ping Estável ${TAG}" \
+            --notes "Ping Estável ${TAG}: keep-alive leve de latência, sem anúncios."

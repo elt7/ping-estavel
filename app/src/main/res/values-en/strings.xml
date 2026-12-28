@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Ping Estável</string>
+    <string name="header_subtitle">Keep latency steady with a lightweight keep-alive</string>
+
+    <string name="status_active">Active</string>
+    <string name="status_inactive">Inactive</string>
+    <string name="ping_now_label">Current ping (ms)</string>
+    <string name="stat_avg">Average</string>
+    <string name="stat_minmax">Min/Max</string>
+    <string name="stat_jitter">Jitter (ms)</string>
+    <string name="stat_loss">Loss (%)</string>
+    <string name="minmax_value">%1$d / %2$d</string>
+    <string name="paused_short">Paused</string>
+    <string name="placeholder_dash">—</string>
+
+    <string name="network_5g">5G</string>
+    <string name="network_4g">4G LTE</string>
+    <string name="network_3g">3G</string>
+    <string name="network_wifi">Wi-Fi</string>
+    <string name="network_cellular">Mobile data</string>
+    <string name="network_ethernet">Ethernet</string>
+    <string name="network_other">Network</string>
+    <string name="network_none">No connection</string>
+
+    <string name="action_start">Start</string>
+    <string name="action_stop">Stop</string>
+
+    <string name="settings_title">Settings</string>
+    <string name="host_label">Host</string>
+    <string name="host_cloudflare">1.1.1.1</string>
+    <string name="host_google">8.8.8.8</string>
+    <string name="host_quad9">9.9.9.9</string>
+    <string name="host_custom">Custom</string>
+    <string name="host_custom_hint">IP or domain</string>
+    <string name="host_invalid">Invalid host. Use only an IP or domain, with no spaces.</string>
+
+    <string name="interval_label">Interval</string>
+    <string name="interval_1s">1s</string>
+    <string name="interval_2s">2s</string>
+    <string name="interval_3s">3s</string>
+    <string name="interval_5s">5s</string>
+    <string name="interval_10s">10s</string>
+    <string name="interval_15s">15s</string>
+
+    <string name="spike_label">Resend on spike (high latency)</string>
+    <string name="spike_off">Off</string>
+    <string name="spike_150">150 ms</string>
+    <string name="spike_300">300 ms</string>
+    <string name="spike_500">500 ms</string>
+    <string name="spike_1000">1000 ms</string>
+
+    <string name="scope_label">Network</string>
+    <string name="scope_mobile">Mobile data only</string>
+    <string name="scope_both">Mobile data and Wi-Fi</string>
+
+    <string name="theme_label">Theme</string>
+    <string name="theme_system">System</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+
+    <string name="hint_idle">Tap Start to begin the keep-alive.</string>
+    <string name="hint_running">Probing %1$s over TCP</string>
+    <string name="hint_paused_wifi">Paused on Wi-Fi. Resumes automatically on mobile data.</string>
+    <string name="hint_no_network">No connection. Waiting for the network to return.</string>
+
+    <string name="notification_channel_name">Latency keep-alive</string>
+    <string name="notification_channel_desc">Discreet notification with the current ping</string>
+    <string name="notification_live">Ping: %1$s · Jitter: %2$s · %3$s</string>
+    <string name="notification_paused_wifi">Paused on Wi-Fi</string>
+    <string name="notification_no_network">No connection</string>
+
+    <string name="tile_stopped">Stopped</string>
+    <string name="tile_paused">Paused</string>
+    <string name="tile_ping">%1$d ms</string>
+
+    <string name="permission_notifications_needed">Allow notifications to keep the keep-alive running in the background.</string>
+    <string name="version_footer">v1.0.0 · no ads</string>
+</resources>
