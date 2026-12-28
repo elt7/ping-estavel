@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="accent">#0381FE</color>
+    <color name="background">#000000</color>
+    <color name="card">#1C1C1E</color>
+    <color name="text_primary">#F5F5F7</color>
+    <color name="text_secondary">#8E8E93</color>
+    <color name="pill_active_bg">#0A2A4A</color>
+    <color name="pill_active_text">#5AABFF</color>
+    <color name="pill_inactive_bg">#2C2C2E</color>
+    <color name="pill_inactive_text">#8E8E93</color>
+    <color name="badge_bg">#1A2A3D</color>
+    <color name="sparkline_fill">#330381FE</color>
+    <color name="sparkline_grid">#33FFFFFF</color>
+    <color name="loss">#FF453A</color>
+    <color name="ic_launcher_background">#0381FE</color>
+    <color name="white">#FFFFFFFF</color>
+</resources>
