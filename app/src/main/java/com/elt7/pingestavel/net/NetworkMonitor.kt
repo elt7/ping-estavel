@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.telephony.TelephonyManager
 import com.elt7.pingestavel.engine.NetworkKind
 
@@ -15,17 +14,17 @@ data class NetworkStatus(
 
 class NetworkMonitor(
     context: Context,
-    private val onChanged: (NetworkStatus) -> Unit,
+    private val onChanged: () -> Unit,
 ) {
     private val appContext = context.applicationContext
     private val connectivity =
         appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
 
     private val callback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) = emit()
-        override fun onLost(network: Network) = emit()
-        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) = emit()
-        override fun onUnavailable() = emit()
+        override fun onAvailable(network: Network) = onChanged()
+        override fun onLost(network: Network) = onChanged()
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) = onChanged()
+        override fun onUnavailable() = onChanged()
     }
 
     @Volatile
@@ -33,16 +32,12 @@ class NetworkMonitor(
 
     fun start() {
         if (registered) return
-        val request = NetworkRequest.Builder()
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .build()
         try {
-            connectivity.registerNetworkCallback(request, callback)
+            connectivity.registerDefaultNetworkCallback(callback)
             registered = true
         } catch (_: Exception) {
             registered = false
         }
-        emit()
     }
 
     fun stop() {
@@ -56,15 +51,13 @@ class NetworkMonitor(
 
     fun current(): NetworkStatus = readStatus()
 
-    private fun emit() {
-        onChanged(readStatus())
-    }
-
     private fun readStatus(): NetworkStatus {
         val network = connectivity.activeNetwork ?: return NetworkStatus(NetworkKind.NONE, "none")
         val caps = connectivity.getNetworkCapabilities(network)
             ?: return NetworkStatus(NetworkKind.NONE, "none")
-        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
+            !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        ) {
             return NetworkStatus(NetworkKind.NONE, "none")
         }
         return when {

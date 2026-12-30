@@ -10,10 +10,26 @@ Aplicativo Android nativo, ultraleve e sem anúncios, que mantém a latência de
 - Serviço em primeiro plano (`specialUse`) compatível com Android 8–15
 - Sonda TCP (porta 443, fallback 53) — sem root e sem ICMP
 - Pausa automática no Wi-Fi quando o modo **Somente dados móveis** está ativo
-- Reenvio imediato quando o ping ultrapassa o limiar de pico
+- Reenvio imediato em picos durante a medição normal
 - Tile de Configurações rápidas para iniciar/parar
 - Tema Sistema / Claro / Escuro
 - Interface em português (padrão) e inglês
+
+## Medição adaptativa
+
+A adaptação é automática. O intervalo escolhido no painel fica salvo e volta a valer assim que a tela estiver ativa, a economia de bateria estiver desativada e a rede estiver disponível.
+
+| Condição | Comportamento |
+|---|---|
+| Tela ativa e sem economia | Intervalo escolhido, de 1 a 15 segundos |
+| Tela apagada | 30 segundos |
+| Economia de bateria, inclusive com a tela apagada | 60 segundos |
+| Sem internet validada pelo Android | Sem sondas TCP. Verificação local após 30, 60, 120, 240 e depois a cada 300 segundos |
+| Wi-Fi em “Somente dados móveis” | Sondas pausadas |
+
+O serviço acompanha os eventos do Android para antecipar a retomada sem esperar o próximo temporizador. A espera progressiva recomeça a cada desconexão. Enquanto a tela está apagada ou a economia está ativa, os picos não geram uma segunda conexão. Períodos sem sonda não entram como perda de pacotes.
+
+Os intervalos contam a partir do fim da medição. O Android pode adiar tarefas durante o repouso. Redes locais sem validação de internet e portais de acesso ainda não liberados ficam em espera.
 
 ## Permissões
 
