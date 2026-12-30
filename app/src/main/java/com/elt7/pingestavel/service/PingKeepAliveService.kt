@@ -1,15 +1,19 @@
 package com.elt7.pingestavel.service
 
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
-import android.os.SystemClock
+import android.os.Looper
+import android.os.PowerManager
+import com.elt7.pingestavel.engine.AdaptiveSchedule
 import com.elt7.pingestavel.engine.HostPresets
 import com.elt7.pingestavel.engine.HostValidator
 import com.elt7.pingestavel.engine.LatencyWindow
@@ -21,7 +25,6 @@ import com.elt7.pingestavel.engine.ServicePhase
 import com.elt7.pingestavel.engine.SpikeTrigger
 import com.elt7.pingestavel.engine.TcpProbe
 import com.elt7.pingestavel.net.NetworkMonitor
-import com.elt7.pingestavel.net.NetworkStatus
 import com.elt7.pingestavel.notify.PingNotifier
 import com.elt7.pingestavel.prefs.AppPreferences
 import com.elt7.pingestavel.tile.PingTileService
@@ -31,24 +34,15 @@ class PingKeepAliveService : Service(), SharedPreferences.OnSharedPreferenceChan
     private lateinit var prefs: AppPreferences
     private lateinit var notifier: PingNotifier
     private lateinit var monitor: NetworkMonitor
-    private val window = LatencyWindow()
-
-    private var workerThread: HandlerThread? = null
-    private var worker: Handler? = null
+    private lateinit var power: PowerManager
+    private val main = Handler(Looper.getMainLooper())
 
     @Volatile
-    private var networkStatus = NetworkStatus(NetworkKind.NONE, "none")
+    private var session: Session? = null
 
-    @Volatile
-    private var looping = false
-
-    private val probeRunnable = object : Runnable {
-        override fun run() {
-            if (!looping) return
-            runProbeCycle()
-            if (looping) {
-                worker?.postDelayed(this, prefs.intervalMs)
-            }
+    private val powerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            session?.refresh()
         }
     }
 
@@ -57,9 +51,17 @@ class PingKeepAliveService : Service(), SharedPreferences.OnSharedPreferenceChan
         prefs = AppPreferences(this)
         notifier = PingNotifier(this)
         notifier.ensureChannel()
-        monitor = NetworkMonitor(this) { status ->
-            networkStatus = status
-            worker?.post { publishAndNotify() }
+        power = getSystemService(Context.POWER_SERVICE) as PowerManager
+        monitor = NetworkMonitor(this) { session?.refresh() }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(powerReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(powerReceiver, filter)
         }
         prefs.register(this)
     }
@@ -78,10 +80,8 @@ class PingKeepAliveService : Service(), SharedPreferences.OnSharedPreferenceChan
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        looping = false
-        worker?.removeCallbacksAndMessages(null)
-        workerThread?.quitSafely()
-        monitor.stop()
+        endSession()
+        unregisterReceiver(powerReceiver)
         prefs.unregister(this)
         prefs.keepAliveEnabled = false
         PingRuntime.publish(PingUiState())
@@ -90,52 +90,46 @@ class PingKeepAliveService : Service(), SharedPreferences.OnSharedPreferenceChan
     }
 
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
-        if (key == AppPreferences.KEY_RUNNING) return
-        worker?.post {
-            window.reset()
-            publishAndNotify()
-        }
+        if (key == AppPreferences.KEY_RUNNING || key == AppPreferences.KEY_THEME) return
+        session?.preferencesChanged(key)
     }
 
     private fun startKeepAlive() {
+        if (session != null) return
         prefs.keepAliveEnabled = true
-        startInForeground()
-        if (looping) {
-            publishAndNotify()
-            return
-        }
-        looping = true
-        window.reset()
-        val thread = HandlerThread("ping-keepalive").also { it.start() }
-        workerThread = thread
-        worker = Handler(thread.looper)
+        val initial = monitor.current()
+        val state = PingUiState(
+            phase = phaseFor(initial.kind),
+            networkKind = initial.kind,
+            networkLabelKey = initial.labelKey,
+            host = resolvedHost(),
+        )
+        startInForeground(state)
+        PingRuntime.publish(state)
+        session = Session(state)
         monitor.start()
-        networkStatus = monitor.current()
-        worker?.post(probeRunnable)
+        session?.refresh()
         PingTileService.requestUpdate(this)
     }
 
-    private fun stopKeepAlive() {
-        looping = false
-        prefs.keepAliveEnabled = false
-        worker?.removeCallbacksAndMessages(null)
+    private fun endSession() {
+        val old = session
+        session = null
         monitor.stop()
-        PingRuntime.publish(
-            PingUiState(
-                phase = ServicePhase.STOPPED,
-                networkKind = networkStatus.kind,
-                networkLabelKey = networkStatus.labelKey,
-                host = prefs.host,
-                snapshot = window.snapshot(),
-            ),
-        )
+        old?.close()
+    }
+
+    private fun stopKeepAlive() {
+        endSession()
+        prefs.keepAliveEnabled = false
+        PingRuntime.publish(PingRuntime.state.copy(phase = ServicePhase.STOPPED))
         PingTileService.requestUpdate(this)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
-    private fun startInForeground() {
-        val notification = notifier.build(currentPhase(), prefs.host, window.snapshot())
+    private fun startInForeground(state: PingUiState) {
+        val notification = notifier.build(state.phase, state.host, state.snapshot)
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(
                 PingNotifier.NOTIFICATION_ID,
@@ -147,35 +141,78 @@ class PingKeepAliveService : Service(), SharedPreferences.OnSharedPreferenceChan
         }
     }
 
-    private fun runProbeCycle() {
-        val status = monitor.current()
-        networkStatus = status
-        val phase = currentPhase()
-        if (phase != ServicePhase.RUNNING) {
-            publishAndNotify()
-            return
+    /** Serializes probes, network changes and power changes on one queue. */
+    private inner class Session(private var lastQueued: PingUiState) {
+        private val thread = HandlerThread("ping-keepalive").also { it.start() }
+        private val worker = Handler(thread.looper)
+        private val schedule = AdaptiveSchedule()
+        private val window = LatencyWindow()
+        private val timer = Runnable { evaluate(timerElapsed = true) }
+        private val changed = Runnable { evaluate() }
+
+        fun refresh() {
+            worker.removeCallbacks(changed)
+            worker.post(changed)
         }
-        val host = resolvedHost()
-        val started = SystemClock.elapsedRealtime()
-        val rtt = TcpProbe.measureRttMs(host)
-        if (rtt != null) {
-            window.addSuccess(rtt)
-            if (SpikeTrigger.shouldFollowUp(rtt, prefs.spikeThresholdMs)) {
-                TcpProbe.measureRttMs(host)
+
+        fun preferencesChanged(key: String?) {
+            worker.post {
+                val hostChanged = key == AppPreferences.KEY_HOST || key == null
+                if (hostChanged) window.reset()
+                evaluate(force = hostChanged)
             }
-        } else {
-            window.addFailure()
         }
-        // Keep the cycle from overlapping if a probe ran long.
-        val elapsed = SystemClock.elapsedRealtime() - started
-        if (elapsed > prefs.intervalMs) {
-            worker?.removeCallbacks(probeRunnable)
+
+        fun close() {
+            worker.removeCallbacksAndMessages(null)
+            thread.quitSafely()
         }
-        publishAndNotify()
+
+        private fun evaluate(timerElapsed: Boolean = false, force: Boolean = false) {
+            if (session !== this) return
+            val status = monitor.current()
+            val phase = phaseFor(status.kind)
+            val plan = schedule.update(
+                phase, prefs.intervalMs, power.isInteractive, power.isPowerSaveMode,
+                timer = timerElapsed, force = force,
+            )
+            if (plan != null) worker.removeCallbacks(timer)
+            val host = resolvedHost()
+            if (plan?.probe == true) {
+                val rtt = TcpProbe.measureRttMs(host)
+                if (session !== this) return
+                if (rtt == null) {
+                    window.addFailure()
+                } else {
+                    window.addSuccess(rtt)
+                    if (plan.allowFollowUp && SpikeTrigger.shouldFollowUp(rtt, prefs.spikeThresholdMs) &&
+                        power.isInteractive && !power.isPowerSaveMode &&
+                        phaseFor(monitor.current().kind) == ServicePhase.RUNNING
+                    ) {
+                        TcpProbe.measureRttMs(host)
+                    }
+                }
+            }
+            if (session !== this) return
+            if (plan != null) worker.postDelayed(timer, plan.delayMs)
+
+            // Compare with queued state: the main looper may still be delivering an earlier change.
+            if (plan?.probe != true && !force && lastQueued.phase == phase &&
+                lastQueued.networkKind == status.kind && lastQueued.networkLabelKey == status.labelKey
+            ) return
+            val state = PingUiState(phase, status.kind, status.labelKey, host, window.snapshot())
+            lastQueued = state
+            main.post {
+                if (session === this@Session) {
+                    PingRuntime.publish(state)
+                    notifier.update(phase, host, state.snapshot)
+                    PingTileService.requestUpdate(this@PingKeepAliveService)
+                }
+            }
+        }
     }
 
-    private fun currentPhase(): ServicePhase {
-        val kind = networkStatus.kind
+    private fun phaseFor(kind: NetworkKind): ServicePhase {
         return when {
             kind == NetworkKind.NONE -> ServicePhase.NO_NETWORK
             NetworkScopeGate.isPausedOnWifi(prefs.scope, kind) -> ServicePhase.PAUSED_WIFI
@@ -187,24 +224,6 @@ class PingKeepAliveService : Service(), SharedPreferences.OnSharedPreferenceChan
     private fun resolvedHost(): String {
         val host = prefs.host
         return if (HostValidator.isValid(host)) host else HostPresets.DEFAULT
-    }
-
-    private fun publishAndNotify() {
-        val phase = if (looping) currentPhase() else ServicePhase.STOPPED
-        val snapshot = window.snapshot()
-        PingRuntime.publish(
-            PingUiState(
-                phase = phase,
-                networkKind = networkStatus.kind,
-                networkLabelKey = networkStatus.labelKey,
-                host = resolvedHost(),
-                snapshot = snapshot,
-            ),
-        )
-        if (looping) {
-            notifier.update(phase, resolvedHost(), snapshot)
-        }
-        PingTileService.requestUpdate(this)
     }
 
     companion object {
