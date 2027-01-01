@@ -2,7 +2,7 @@
 
 Aplicativo Android nativo, ultraleve e sem anúncios, que mantém a latência de dados móveis e Wi-Fi estável com um keep-alive periódico de baixo overhead.
 
-**Versão:** 1.0.0 (`versionCode` 1)
+**Versão:** 1.0.2 (`versionCode` 3)
 
 ## Recursos
 
@@ -56,4 +56,8 @@ Sem essas variáveis, o build de release local usa a chave de debug.
 
 ## CI
 
-O workflow `.github/workflows/build-release.yml` executa testes, gera APKs, verifica a assinatura e, em `main`, publica a release `v1.0.0` se a tag ainda não existir.
+O workflow `.github/workflows/build-release.yml` executa testes, gera APKs temporários para validação e verifica pacote, versão e assinatura. Pushes e pull requests não publicam releases nem usam a chave de produção. Uma release oficial exige acionamento manual a partir de `main` com `publish=true`, segredos de assinatura configurados, certificado correspondente e uma nova tag. O workflow recusa tags ou releases existentes e não substitui APKs publicados.
+
+## Histórico de versões
+
+- **1.0.2:** preparação da publicação com validação de identidade e assinatura do APK; publicação manual protegida, sem substituição de releases anteriores. Sem alteração de interface.
